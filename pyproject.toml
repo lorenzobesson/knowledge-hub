@@ -1,0 +1,22 @@
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = [
+    ".venv",
+    "venv",
+    "__pycache__",
+    "logs",
+    "Screenshots",
+    "screenshots",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["notion_sync_core", "check_backfill", "enrich_screenshots", "complete_partial_backfill"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"

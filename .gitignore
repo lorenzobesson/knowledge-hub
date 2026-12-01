@@ -1,0 +1,11 @@
+.env
+.venv/
+__pycache__/
+*.csv
+*.jsonl
+Screenshots/
+.DS_Store
+logs/
+
+.cache/
+*.bak
