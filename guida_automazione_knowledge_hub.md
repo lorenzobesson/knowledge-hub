@@ -50,11 +50,11 @@ Quando parte il job sul Mac:
 ```zsh
 kh-sync
 ```
-*(Alias configurato verso `/Users/lorenzo/ml-projects/Knowledge_Hub/sync_knowledge_hub.sh`)*
+*(Alias configurato verso `/Users/lorenzo/dev/labs/knowledge-hub/sync_knowledge_hub.sh`)*
 
 ### Eseguire solo l'arricchimento titoli/didascalie dei link condivisi da iPhone
 ```zsh
-cd "/Users/lorenzo/ml-projects/Knowledge_Hub" && .venv/bin/python3 enrich_shared_links.py
+cd "/Users/lorenzo/dev/labs/knowledge-hub" && .venv/bin/python3 enrich_shared_links.py
 ```
 
 ### Forzare subito l'esecuzione del runner giornaliero (anche se oggi ha già girato)
@@ -85,7 +85,7 @@ tail -n 30 ~/Library/Logs/knowledge_hub_sync.err.log
 
 ### 4. Controllare le ultime 5 pagine create o aggiornate su Notion
 ```zsh
-cd "/Users/lorenzo/ml-projects/Knowledge_Hub"
+cd "/Users/lorenzo/dev/labs/knowledge-hub"
 .venv/bin/python3 - << 'EOF'
 import os
 from notion_client import Client
@@ -116,8 +116,8 @@ EOF
 
 | Componente | Percorso sul Mac |
 | :--- | :--- |
-| **Script principale sync** | `/Users/lorenzo/ml-projects/Knowledge_Hub/sync_knowledge_hub.sh` |
-| **Script arricchimento link iOS** | `/Users/lorenzo/ml-projects/Knowledge_Hub/enrich_shared_links.py` |
+| **Script principale sync** | `/Users/lorenzo/dev/labs/knowledge-hub/sync_knowledge_hub.sh` |
+| **Script arricchimento link iOS** | `/Users/lorenzo/dev/labs/knowledge-hub/enrich_shared_links.py` |
 | **Wrapper giornaliero al risveglio** | `~/.local/bin/kh_daily_wake_runner.sh` |
 | **File stato ultima esecuzione** | `~/.local/state/knowledge_hub_last_run` |
 | **Configurazione `launchd`** | `~/Library/LaunchAgents/com.lorenzobesson.knowledgehub.daily.plist` |
