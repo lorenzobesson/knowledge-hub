@@ -703,13 +703,24 @@ def synthesize_answer_ollama(
     think_val: bool | str
     if mode in ("off", "false", "0", "no"):
         think_val = False
-        num_predict = 450
-    elif mode in ("low", "medium", "high"):
-        think_val = mode
-        num_predict = 900
+        default_predict = 450
+    elif mode == "low":
+        think_val = "low"
+        default_predict = 2048
+    elif mode == "medium":
+        think_val = "medium"
+        default_predict = 3072
+    elif mode == "high":
+        think_val = "high"
+        default_predict = 4096
     else:
         think_val = True
-        num_predict = 2048
+        default_predict = 4096
+
+    raw_predict = os.getenv("OLLAMA_ANSWER_NUM_PREDICT", "").strip()
+    num_predict = (
+        int(raw_predict) if raw_predict.isdigit() and int(raw_predict) > 0 else default_predict
+    )
 
     payload: dict[str, Any] = {
         "model": model,
@@ -792,6 +803,11 @@ def synthesize_answer_ollama(
 
     ans = "".join(out_parts).strip()
     if not ans:
+        if t_chunks > 0:
+            raise RuntimeError(
+                f"[Ollama ({model})] Budget num_predict={num_predict} esaurito durante il thinking "
+                f"({t_chunks} chunk). Usa --think off o imposta OLLAMA_ANSWER_NUM_PREDICT."
+            )
         raise RuntimeError(f"[Ollama ({model})] Risposta vuota da {url}.")
     if stream_output:
         tot = time.perf_counter() - t0

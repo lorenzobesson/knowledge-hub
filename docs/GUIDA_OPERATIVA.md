@@ -82,3 +82,4 @@ launchctl list | grep "com.lorenzobesson.knowledgehub.daily"
 - `OLLAMA_MIN_ANSWER_KW`: soglia minima di score keyword per includere una fonte nella sintesi RAG (default `0.0`).
 - `OLLAMA_MAX_ANSWER_SOURCES`: numero massimo di fonti inviate al modello nella sintesi RAG (default `10`).
 - `OLLAMA_ANSWER_TIMEOUT`: timeout in secondi sullo stream di risposta Ollama (default `180.0`).
+- `OLLAMA_ANSWER_NUM_PREDICT`: budget massimo di token (`num_predict`) per `--answer` (default: `450` con `think=off`, `2048` con `low`, `3072` con `medium`, `4096` con `high`/`on`).
