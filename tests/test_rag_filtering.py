@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import urllib.error
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -254,3 +255,25 @@ def test_synthesize_answer_timeout_handling():
             assert "12.5" in str(exc) or "Timeout" in str(exc)
 
     assert seen_timeouts == [12.5]
+
+
+def test_synthesize_answer_url_error_handling():
+    sample = [(1, _make_result(1, 0.9, "Fonte URLError"))]
+
+    def fake_urlopen_urlerror(req, timeout=None):
+        raise urllib.error.URLError("Connection refused")
+
+    with patch("urllib.request.urlopen", side_effect=fake_urlopen_urlerror):
+        try:
+            ssn.synthesize_answer_ollama(
+                query="domanda urlerror",
+                results=sample,
+                model="qwen3.5:9b",
+                stream_output=False,
+                think_mode="off",
+            )
+            raise AssertionError("Attesa RuntimeError in caso di URLError su urlopen")
+        except RuntimeError as exc:
+            assert (
+                "Connection refused" in str(exc) or "Ollama" in str(exc) or "qwen3.5:9b" in str(exc)
+            )
