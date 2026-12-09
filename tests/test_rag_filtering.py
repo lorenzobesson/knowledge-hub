@@ -349,3 +349,118 @@ def test_run_search_since_filters_by_updated_at(tmp_path):
 
     assert len(results) == 1
     assert results[0].title.startswith("rossaperpendicolare")
+
+
+def test_synthesize_answer_thinking_exhausts_num_predict(monkeypatch):
+    import io
+
+    import pytest
+
+    import semantic_search_notion as mod
+
+    nl = chr(10)
+    raw_lines = (
+        json.dumps({"thinking": "step 1", "done": False})
+        + nl
+        + json.dumps({"thinking": "step 2", "done": False})
+        + nl
+        + json.dumps({"done": True, "eval_count": 2048})
+        + nl
+    ).encode("utf-8")
+
+    class _FakeResp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(
+        mod.urllib.request, "urlopen", lambda req, timeout=180.0: _FakeResp(raw_lines)
+    )
+    item = mod.SearchResult(
+        page_id="p1",
+        title="Osiris",
+        source="instagram",
+        topic="AI",
+        url="https://example.com/osiris",
+        snippet="OSINT real time",
+        answer_snippet="OSINT real time",
+        score=0.8,
+        vec_score=0.82,
+        kw_score=0.75,
+    )
+    with pytest.raises(RuntimeError, match="Budget num_predict="):
+        mod.synthesize_answer_ollama(
+            query="intelligence open source",
+            results=[item],
+            model="qwen3.5:9b",
+            think_mode="low",
+            stream_output=False,
+        )
+
+
+def test_synthesize_answer_respects_max_chars_and_short_snippets(monkeypatch):
+    import io
+
+    import semantic_search_notion as mod
+
+    nl = chr(10)
+    payloads = []
+
+    def _fake_urlopen(req, timeout=180.0):
+        payloads.append(json.loads(req.data.decode("utf-8")))
+        body = (json.dumps({"response": "Ok [1].", "done": True, "eval_count": 8}) + nl).encode(
+            "utf-8"
+        )
+
+        class _FakeResp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        return _FakeResp(body)
+
+    monkeypatch.setenv("OLLAMA_ANSWER_MAX_CHARS", "120")
+    monkeypatch.setattr(mod.urllib.request, "urlopen", _fake_urlopen)
+
+    long_txt = "Dettaglio tecnico. " * 20
+    r1 = mod.SearchResult(
+        page_id="p1",
+        title="Fonte lunga",
+        source="web",
+        topic="AI",
+        url="https://example.com/1",
+        snippet="Corto",
+        answer_snippet=long_txt,
+        score=0.9,
+        vec_score=0.9,
+        kw_score=0.5,
+    )
+    r2 = mod.SearchResult(
+        page_id="p2",
+        title="Fonte vuota",
+        source="web",
+        topic="AI",
+        url="https://example.com/2",
+        snippet="",
+        answer_snippet="",
+        score=0.5,
+        vec_score=0.5,
+        kw_score=0.0,
+    )
+
+    ans = mod.synthesize_answer_ollama(
+        query="dettaglio",
+        results=[r1, r2],
+        model="qwen3.5:9b",
+        think_mode="off",
+        stream_output=False,
+    )
+    assert ans == "Ok [1]."
+    prompt = payloads[0]["prompt"]
+    assert "Fonte vuota" in prompt
+    assert long_txt[:120] in prompt
+    assert long_txt[:200] not in prompt

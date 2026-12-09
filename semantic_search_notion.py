@@ -652,6 +652,23 @@ def run_search(
         conn.close()
 
 
+def _rank_rag_sources(indexed_results: list[tuple[int, Any]], query: str) -> list[tuple[int, Any]]:
+    if not indexed_results:
+        return []
+    if not any((getattr(r, "kw_score", 0.0) or 0.0) > 0.0 for _, r in indexed_results):
+        return indexed_results
+
+    def _key(item: tuple[int, Any]) -> tuple[int, float, int]:
+        idx, r = item
+        kw = float(getattr(r, "kw_score", 0.0) or 0.0)
+        vec = float(getattr(r, "vec_score", 0.0) or 0.0)
+        sc = float(getattr(r, "score", 0.0) or 0.0)
+        tier = 0 if (kw > 0.0 or vec >= 0.75) else 1
+        return (tier, -(kw + 0.5 * vec + sc), idx)
+
+    return sorted(indexed_results, key=_key)
+
+
 def synthesize_answer_ollama(
     query: str,
     results: Sequence[SearchResult],
@@ -673,7 +690,7 @@ def synthesize_answer_ollama(
             orig_idx, r = pos, item
         indexed_results.append((orig_idx, r))
 
-    for i, r in indexed_results:
+    for i, r in _rank_rag_sources(indexed_results, query):
         row = [f"[{i}] Titolo: {r.title}"]
         if r.source:
             row.append(f"Fonte: {r.source}")
@@ -681,9 +698,13 @@ def synthesize_answer_ollama(
             row.append(f"Tematica: {r.topic}")
         if r.url:
             row.append(f"URL: {r.url}")
-        txt = (r.answer_snippet or r.snippet or "").strip()
+        raw_max = os.getenv("OLLAMA_ANSWER_MAX_CHARS", "").strip()
+        max_chars = int(raw_max) if raw_max.isdigit() and int(raw_max) >= 100 else 800
+        ans_snip = (r.answer_snippet or "").strip()
+        base_snip = (r.snippet or "").strip()
+        txt = ans_snip if len(ans_snip) >= len(base_snip) else base_snip
         if txt:
-            row.append(f"Estratto: {txt[:800]}")
+            row.append(f"Estratto: {txt[:max_chars]}")
         blocks.append(chr(10).join(row))
 
     prompt = (
