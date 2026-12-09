@@ -1,4 +1,9 @@
+# Knowledge Hub
 
+### Documentazione di riferimento
+
+- [Guida Operativa](docs/GUIDA_OPERATIVA.md): architettura, comandi quotidiani (`status`, `index`, `maintain`, `search`), procedure di test (`pytest` e `uvx ruff`) e variabili d'ambiente.
+- [Guida all'automazione](guida_automazione_knowledge_hub.md): sincronizzazione (`kh-sync` / `sync_knowledge_hub.sh`) e job automatico `launchd` (`com.lorenzobesson.knowledgehub.daily`).
 
 ### Sintesi RAG con `--answer`
 
