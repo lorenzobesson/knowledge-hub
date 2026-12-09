@@ -146,3 +146,42 @@ def test_cli_fallback_when_all_kw_scores_are_zero():
     assert rc == 0
     assert len(seen_results_arg) == 1
     assert [idx for idx, _ in seen_results_arg[0]] == [1, 2, 3]
+
+
+def test_synthesize_answer_sends_think_and_num_predict():
+    captured_payloads: list[dict] = []
+
+    def fake_urlopen(req, timeout=180.0):
+        captured_payloads.append(json.loads(req.data.decode("utf-8")))
+        return _fake_ollama_stream_response("Risposta sintetica [1].")
+
+    sample = [(1, _make_result(1, 0.8, "Fonte 1"))]
+
+    with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        ssn.synthesize_answer_ollama(
+            query="machine learning python",
+            results=sample,
+            model="qwen3.5:9b",
+            stream_output=False,
+            think_mode="off",
+        )
+        ssn.synthesize_answer_ollama(
+            query="machine learning python",
+            results=sample,
+            model="qwen3.5:9b",
+            stream_output=False,
+            think_mode="low",
+        )
+
+    assert len(captured_payloads) == 2
+    off_payload, low_payload = captured_payloads
+
+    off_predict = off_payload.get("options", {}).get("num_predict", off_payload.get("num_predict"))
+    low_predict = low_payload.get("options", {}).get("num_predict", low_payload.get("num_predict"))
+
+    assert "think" in off_payload
+    assert "think" in low_payload
+    assert off_payload["think"] is not True
+    assert off_predict is not None
+    assert low_predict is not None
+    assert low_predict >= off_predict
