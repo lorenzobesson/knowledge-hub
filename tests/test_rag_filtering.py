@@ -277,3 +277,75 @@ def test_synthesize_answer_url_error_handling():
             assert (
                 "Connection refused" in str(exc) or "Ollama" in str(exc) or "qwen3.5:9b" in str(exc)
             )
+
+
+def test_run_search_since_filters_by_updated_at(tmp_path):
+    import numpy as np
+
+    db_path = tmp_path / "test_index.sqlite"
+    conn = ssn.init_sqlite(db_path)
+    try:
+        vec_old = np.array([1.0, 0.0, 0.0], dtype=np.float32)
+        vec_new = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+
+        conn.execute(
+            """
+            INSERT INTO docs (page_id, title, source, topic, url, snippet, answer_notes, content_hash, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "page-old",
+                "Nota vecchia",
+                "Instagram",
+                "Politica",
+                "https://example.com/old",
+                "Contenuto vecchio",
+                "",
+                "hash-old",
+                "2026-12-01T10:00:00.000Z",
+            ),
+        )
+        conn.execute(
+            "INSERT INTO embeddings (page_id, dim, vector) VALUES (?, ?, ?)",
+            ("page-old", int(vec_old.shape[0]), vec_old.tobytes()),
+        )
+
+        conn.execute(
+            """
+            INSERT INTO docs (page_id, title, source, topic, url, snippet, answer_notes, content_hash, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "page-new",
+                "rossaperpendicolare — Meloni ad Atreju",
+                "Instagram",
+                "Politica",
+                "https://www.instagram.com/reel/DgnWEj-tYdZ/",
+                "rossaperpendicolare — Meloni ad Atreju",
+                "",
+                "hash-new",
+                "2026-12-09T20:41:00.000Z",
+            ),
+        )
+        conn.execute(
+            "INSERT INTO embeddings (page_id, dim, vector) VALUES (?, ?, ?)",
+            ("page-new", int(vec_new.shape[0]), vec_new.tobytes()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    with patch.object(
+        ssn,
+        "embed_texts_ollama",
+        return_value=[np.array([0.0, 1.0, 0.0], dtype=np.float32)],
+    ):
+        results = ssn.run_search(
+            query="rossaperpendicolare",
+            top_k=5,
+            since="2026-12-09",
+            db_path=db_path,
+        )
+
+    assert len(results) == 1
+    assert results[0].title.startswith("rossaperpendicolare")

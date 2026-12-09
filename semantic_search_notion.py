@@ -572,7 +572,7 @@ def run_search(
         if since_dt is not None:
             filtered = []
             for r in rows:
-                raw_upd = r[-2]
+                raw_upd = r[7]
                 if not raw_upd:
                     continue
                 try:
