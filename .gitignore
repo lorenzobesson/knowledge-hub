@@ -9,3 +9,5 @@ logs/
 
 .cache/
 *.bak
+uv.lock
+.pytest_cache/
