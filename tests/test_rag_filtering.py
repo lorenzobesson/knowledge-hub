@@ -149,6 +149,7 @@ def test_cli_fallback_when_all_kw_scores_are_zero():
 
 
 def test_synthesize_answer_sends_think_and_num_predict():
+    modes = ["off", "low", "medium", "high", "on"]
     captured_payloads: list[dict] = []
 
     def fake_urlopen(req, timeout=180.0):
@@ -158,30 +159,25 @@ def test_synthesize_answer_sends_think_and_num_predict():
     sample = [(1, _make_result(1, 0.8, "Fonte 1"))]
 
     with patch("urllib.request.urlopen", side_effect=fake_urlopen):
-        ssn.synthesize_answer_ollama(
-            query="machine learning python",
-            results=sample,
-            model="qwen3.5:9b",
-            stream_output=False,
-            think_mode="off",
-        )
-        ssn.synthesize_answer_ollama(
-            query="machine learning python",
-            results=sample,
-            model="qwen3.5:9b",
-            stream_output=False,
-            think_mode="low",
-        )
+        for mode in modes:
+            ssn.synthesize_answer_ollama(
+                query="machine learning python",
+                results=sample,
+                model="qwen3.5:9b",
+                stream_output=False,
+                think_mode=mode,
+            )
 
-    assert len(captured_payloads) == 2
-    off_payload, low_payload = captured_payloads
+    assert len(captured_payloads) == len(modes)
 
-    off_predict = off_payload.get("options", {}).get("num_predict", off_payload.get("num_predict"))
-    low_predict = low_payload.get("options", {}).get("num_predict", low_payload.get("num_predict"))
+    predicts: list[int] = []
+    for mode, payload in zip(modes, captured_payloads, strict=True):
+        assert "think" in payload
+        if mode == "off":
+            assert payload["think"] is not True
+        predict_val = payload.get("options", {}).get("num_predict", payload.get("num_predict"))
+        assert predict_val is not None
+        predicts.append(predict_val)
 
-    assert "think" in off_payload
-    assert "think" in low_payload
-    assert off_payload["think"] is not True
-    assert off_predict is not None
-    assert low_predict is not None
-    assert low_predict >= off_predict
+    for prev_val, curr_val in zip(predicts, predicts[1:]):
+        assert curr_val >= prev_val
