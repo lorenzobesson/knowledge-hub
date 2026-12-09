@@ -22,7 +22,7 @@ DEFAULT_DB_PATH = PROJECT_DIR / ".cache" / "semantic_index.sqlite"
 DEFAULT_ENV_PATH = PROJECT_DIR / ".env"
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_EMBED_MODEL = "nomic-embed-text"
-DEFAULT_ANSWER_MODEL = "qwen2.5:7b-instruct"
+DEFAULT_ANSWER_MODEL = "qwen3.5:9b"
 TOKEN_RE = re.compile(r"[a-z0-9_]+")
 
 
