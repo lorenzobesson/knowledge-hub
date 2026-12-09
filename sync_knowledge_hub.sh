@@ -177,7 +177,7 @@ run_and_track() {
   "$@" 2>&1 | grep -vE '^\[[0-9]+/[0-9]+ \| .*\] CACHE ' > >(tee "$out_file")
   local rc=${pipestatus[1]:-0}
   set -e
-  if grep -qE "(Creato|Aggiunto|Importati [1-9]|Nuovi [1-9]|nuovi=[1-9]|aggiornati=[1-9])" "$out_file"; then
+  if grep -qE "(Creato|Aggiunto|Aggiornato|Importati [1-9]|Nuovi [1-9]|nuovi=[1-9]|aggiornati=[1-9]|[1-9][0-9]* voci aggiornate)" "$out_file"; then
     HAS_NEW_ITEMS=1
   fi
   rm -f "$out_file"
@@ -246,7 +246,7 @@ kh_run_module "iCloud Inbox" "$PROJECT_DIR/.venv/bin/python3" "$PROJECT_DIR/impo
 
 # Arricchisce Titolo, Autore e Didascalia dei Link Condivisi da iPhone
 echo "=== [LINKS] Arricchimento link condivisi ==="
-kh_run_module "Enrich Links" "$PROJECT_DIR/.venv/bin/python3" "$PROJECT_DIR/enrich_shared_links.py"
+kh_run_module "Enrich Links" "$PROJECT_DIR/.venv/bin/python3" "$PROJECT_DIR/enrich_shared_links.py" --quiet
 
 # Estrae testo OCR (Apple Vision) e arricchisce solo nuovi screenshot / record non ancora processati
 echo "=== [OCR/ENRICH] Nuovi screenshot e record pendenti ==="
@@ -257,6 +257,20 @@ if [ "${HAS_NEW_ITEMS:-0}" -eq 1 ]; then
   _sem_t0=$SECONDS
   ollama_host="${OLLAMA_HOST:-http://127.0.0.1:11434}"
   ollama_host="${ollama_host%/}"
+  if ! curl -sf --connect-timeout 2 --max-time 4 "${ollama_host}/api/tags" >/dev/null 2>&1; then
+    open -ga Ollama 2>/dev/null || nohup ollama serve >/tmp/ollama_kh.log 2>&1 &
+    for _ in {1..15}; do
+      curl -sf --connect-timeout 1 --max-time 2 "${ollama_host}/api/tags" >/dev/null 2>&1 && break
+      sleep 1
+    done
+  fi
+  if ! curl -sf --connect-timeout 2 --max-time 4 "${ollama_host}/api/tags" >/dev/null 2>&1; then
+    open -ga Ollama 2>/dev/null || nohup ollama serve >/tmp/ollama_kh.log 2>&1 &
+    for _ in {1..15}; do
+      curl -sf --connect-timeout 1 --max-time 2 "${ollama_host}/api/tags" >/dev/null 2>&1 && break
+      sleep 1
+    done
+  fi
   if ! curl -sf --connect-timeout 2 --max-time 4 "${ollama_host}/api/tags" >/dev/null 2>&1; then
     kh_record_step "Semantic Index" "WARN" $(( SECONDS - _sem_t0 ))
     echo "[SEMANTIC] Avviso: servizio Ollama non pronto su ${ollama_host} (avvio a freddo o spento); indice semantico rimandato."

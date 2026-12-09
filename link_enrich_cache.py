@@ -65,7 +65,16 @@ class LinkEnrichCache:
                 return True, f"fallito ({attempts} tent., riprova tra ~{days_left:.1f}g)"
         return False, ""
 
-    def mark_success(self, url: str, title: str | None = None, author: str | None = None) -> None:
+    def get_entry(self, url: str) -> dict[str, Any] | None:
+        return self.entries.get(normalize_link_key(url))
+
+    def mark_success(
+        self,
+        url: str,
+        title: str | None = None,
+        author: str | None = None,
+        caption: str | None = None,
+    ) -> None:
         key = normalize_link_key(url)
         self.entries[key] = {
             "status": "ok",
@@ -73,6 +82,7 @@ class LinkEnrichCache:
             "last_seen_ts": time.time(),
             "title": (title or "")[:180],
             "author": (author or "")[:200],
+            "caption": (caption or "")[:1800],
         }
 
     def mark_failed(self, url: str) -> None:
