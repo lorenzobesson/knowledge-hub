@@ -657,52 +657,155 @@ def synthesize_answer_ollama(
     results: Sequence[SearchResult],
     model: str = DEFAULT_ANSWER_MODEL,
     base_url: str = DEFAULT_OLLAMA_URL,
-    timeout: float = 90.0,
+    timeout: float = 180.0,
+    stream_output: bool = True,
+    think_mode: str = "off",
 ) -> str:
-    """Genera una risposta sintetica basata sui risultati recuperati usando Ollama."""
-    context_blocks: list[str] = []
-    for idx, res in enumerate(results, start=1):
-        lines = [f"[{idx}] Titolo: {res.title}"]
-        if res.source:
-            lines.append(f"Fonte: {res.source}")
-        if res.topic:
-            lines.append(f"Tematica: {res.topic}")
-        if res.url:
-            lines.append(f"URL: {res.url}")
-        ctx_text = (res.answer_snippet or res.snippet or "").strip()
-        if ctx_text:
-            lines.append(f"Estratto: {ctx_text[:800]}")
-        context_blocks.append("\n".join(lines))
+    """Risposta RAG in streaming verboso tramite Ollama."""
+    import time
+
+    blocks: list[str] = []
+    indexed_results: list[tuple[int, SearchResult]] = []
+    for pos, item in enumerate(results, 1):
+        if isinstance(item, tuple) and len(item) == 2:
+            orig_idx, r = int(item[0]), item[1]
+        else:
+            orig_idx, r = pos, item
+        indexed_results.append((orig_idx, r))
+
+    for i, r in indexed_results:
+        row = [f"[{i}] Titolo: {r.title}"]
+        if r.source:
+            row.append(f"Fonte: {r.source}")
+        if r.topic:
+            row.append(f"Tematica: {r.topic}")
+        if r.url:
+            row.append(f"URL: {r.url}")
+        txt = (r.answer_snippet or r.snippet or "").strip()
+        if txt:
+            row.append(f"Estratto: {txt[:800]}")
+        blocks.append(chr(10).join(row))
 
     prompt = (
-        "Sei l'assistente del Knowledge Hub personale dell'utente. "
-        "Scrivi ESCLUSIVAMENTE in lingua italiana, senza mai usare altre lingue o caratteri "
-        "non italiani. Rispondi in modo chiaro, diretto e conciso basandoti SOLO sulle fonti "
-        "numerate fornite. Inserisci i riferimenti [1], [2], ecc. unicamente accanto alle "
-        "affermazioni effettivamente supportate dal testo delle fonti. Se le fonti non "
-        "contengono informazioni sufficienti, dillo chiaramente in italiano senza aggiungere "
-        "dati esterni né citazioni improprie.\n\n"
-        f"DOMANDA: {query}\n\n"
-        "FONTI RECUPERATE:\n" + "\n\n".join(context_blocks)
+        "Sei l'assistente del Knowledge Hub. Rispondi SOLO in italiano e SOLO sulle fonti "
+        "numerate [1], [2], ecc. Se mancano dati, dillo chiaramente senza inventare."
+        + chr(10)
+        + chr(10)
+        + f"DOMANDA: {query}"
+        + chr(10)
+        + chr(10)
+        + "FONTI RECUPERATE:"
+        + chr(10)
+        + (chr(10) + chr(10)).join(blocks)
     )
+    url = f"{base_url.rstrip('/')}/api/generate"
+    mode = think_mode.strip().lower()
+    think_val: bool | str
+    if mode in ("off", "false", "0", "no"):
+        think_val = False
+        num_predict = 450
+    elif mode in ("low", "medium", "high"):
+        think_val = mode
+        num_predict = 900
+    else:
+        think_val = True
+        num_predict = 2048
 
-    root = base_url.rstrip("/")
-    data = _post_json(
-        f"Ollama ({model})",
-        f"{root}/api/generate",
-        {
-            "model": model,
-            "prompt": prompt,
-            "stream": False,
-            "options": {"temperature": 0.2},
-        },
-        {"Content-Type": "application/json"},
-        timeout=timeout,
+    payload: dict[str, Any] = {
+        "model": model,
+        "prompt": prompt,
+        "stream": True,
+        "think": think_val,
+        "options": {"temperature": 0.2, "num_predict": num_predict},
+    }
+    if stream_output:
+        print(
+            f"[RAG] Invio {len(results)} fonti ({len(prompt)} car.) a {model} "
+            f"(think={mode}, timeout {timeout:.0f}s)...",
+            file=sys.stderr,
+            flush=True,
+        )
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
     )
-    answer = str(data.get("response") or "").strip()
-    if not answer:
-        raise RuntimeError(f"[Ollama ({model})] Risposta vuota ricevuta da {root}/api/generate.")
-    return answer
+    t0 = time.perf_counter()
+    t_ready = None
+    t_ans = None
+    t_chunks = 0
+    out_parts: list[str] = []
+    stats: dict[str, Any] = {}
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            for raw in resp:
+                line = raw.decode("utf-8", errors="replace").strip()
+                if not line:
+                    continue
+                ch = json.loads(line)
+                now = time.perf_counter()
+                if t_ready is None:
+                    t_ready = now
+                    if stream_output:
+                        print(
+                            f"[RAG] Modello pronto in {t_ready - t0:.1f}s.",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                th = str(ch.get("thinking") or "")
+                if th:
+                    t_chunks += 1
+                    if stream_output and (t_chunks == 1 or t_chunks % 25 == 0):
+                        print(
+                            chr(13) + f"[RAG] Thinking... ({t_chunks} chunk, {now - t0:.1f}s)",
+                            end="",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                rp = str(ch.get("response") or "")
+                if rp:
+                    if t_ans is None:
+                        t_ans = now
+                        if stream_output:
+                            if t_chunks > 0:
+                                print(file=sys.stderr, flush=True)
+                            print(
+                                f"[RAG] Risposta avviata a {t_ans - t0:.1f}s:" + chr(10),
+                                file=sys.stderr,
+                                flush=True,
+                            )
+                    out_parts.append(rp)
+                    if stream_output:
+                        print(rp, end="", flush=True)
+                if ch.get("done"):
+                    stats = ch
+                    break
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace").strip()
+        suffix = f" - {detail[:200]}" if detail else ""
+        raise RuntimeError(f"[Ollama ({model})] HTTP {exc.code} su {url}{suffix}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"[Ollama ({model})] Connessione {url}: {exc.reason}") from exc
+    except TimeoutError as exc:
+        raise RuntimeError(f"[Ollama ({model})] Timeout {timeout}s su {url}") from exc
+
+    ans = "".join(out_parts).strip()
+    if not ans:
+        raise RuntimeError(f"[Ollama ({model})] Risposta vuota da {url}.")
+    if stream_output:
+        tot = time.perf_counter() - t0
+        ld = stats.get("load_duration", 0) / 1e9
+        ec = int(stats.get("eval_count") or 0)
+        es = stats.get("eval_duration", 0) / 1e9
+        tps = (ec / es) if es > 0 else 0.0
+        print(
+            chr(10) + chr(10) + f"[RAG] Fine in {tot:.1f}s (load={ld:.1f}s, think={t_chunks}, "
+            f"out={ec} tok @ {tps:.1f} tok/s)" + chr(10),
+            file=sys.stderr,
+            flush=True,
+        )
+    return ans
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -778,6 +881,25 @@ def _build_parser() -> argparse.ArgumentParser:
         type=str,
         default=os.environ.get("OLLAMA_ANSWER_MODEL", DEFAULT_ANSWER_MODEL),
         help="Modello LLM Ollama per --answer.",
+    )
+    p_search.add_argument(
+        "--think",
+        type=str,
+        choices=["off", "low", "medium", "high", "on"],
+        default=os.environ.get("OLLAMA_ANSWER_THINK", "off"),
+        help="Livello di thinking Ollama per --answer (default: off).",
+    )
+    p_search.add_argument(
+        "--min-answer-kw",
+        type=float,
+        default=float(os.environ.get("OLLAMA_MIN_ANSWER_KW", "0.0")),
+        help="Soglia minima punteggio keyword per includere una fonte in --answer (default: 0.0, esclude kw<=0 se ci sono match).",
+    )
+    p_search.add_argument(
+        "--max-answer-sources",
+        type=int,
+        default=int(os.environ.get("OLLAMA_MAX_ANSWER_SOURCES", "10")),
+        help="Numero massimo di fonti inviate a synthesize_answer_ollama (default: 10).",
     )
 
     return parser
@@ -946,14 +1068,41 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if res.snippet:
                     print(f"   Estratto: {res.snippet}")
             if args.answer:
-                print(f"\n--- Risposta RAG ({args.answer_model}) ---")
-                answer_text = synthesize_answer_ollama(
+                max_src = max(1, int(args.max_answer_sources))
+                min_kw = float(args.min_answer_kw)
+                indexed_all = list(enumerate(results, start=1))
+                if min_kw > 0.0:
+                    filtered_indexed = [
+                        (idx, r)
+                        for idx, r in indexed_all
+                        if float(getattr(r, "kw_score", 0.0) or 0.0) >= min_kw
+                    ]
+                else:
+                    filtered_indexed = [
+                        (idx, r)
+                        for idx, r in indexed_all
+                        if float(getattr(r, "kw_score", 0.0) or 0.0) > 0.0
+                    ]
+                answer_results = (filtered_indexed if filtered_indexed else indexed_all)[:max_src]
+                shown_indices = ", ".join(str(idx) for idx, _ in answer_results)
+                print(
+                    chr(10)
+                    + f"--- Risposta RAG ({args.answer_model}) [fonti: {len(answer_results)}/{len(results)} -> {shown_indices}] ---"
+                )
+                raw_to = os.environ.get("OLLAMA_ANSWER_TIMEOUT", "180.0").strip()
+                try:
+                    ans_to = max(10.0, float(raw_to))
+                except ValueError:
+                    ans_to = 180.0
+                synthesize_answer_ollama(
                     query=args.query,
-                    results=results,
+                    results=answer_results,
                     model=args.answer_model,
                     base_url=args.ollama_url,
+                    timeout=ans_to,
+                    stream_output=True,
+                    think_mode=args.think,
                 )
-                print(answer_text)
             return 0
     except Exception as exc:  # noqa: BLE001
         print(f"[ERRORE] {exc}", file=sys.stderr)
