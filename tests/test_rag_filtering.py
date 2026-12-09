@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -181,3 +182,75 @@ def test_synthesize_answer_sends_think_and_num_predict():
 
     for prev_val, curr_val in zip(predicts, predicts[1:]):
         assert curr_val >= prev_val
+
+
+class _FakeNDJSONResponse:
+    def __init__(self, lines: list[dict]) -> None:
+        raw = "".join(json.dumps(item) + "\n" for item in lines).encode("utf-8")
+        self._stream = BytesIO(raw)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def readline(self):
+        return self._stream.readline()
+
+    def read(self):
+        return self._stream.read()
+
+    def __iter__(self):
+        return iter(self._stream.readline, b"")
+
+
+def test_synthesize_answer_streaming_chunks(capsys):
+    chunks = [
+        {"response": "Prima parte ", "done": False},
+        {"response": "seconda parte [1].", "done": True},
+    ]
+
+    def fake_urlopen(req, timeout=180.0):
+        return _FakeNDJSONResponse(chunks)
+
+    sample = [(1, _make_result(1, 0.9, "Fonte Streaming"))]
+
+    with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        answer = ssn.synthesize_answer_ollama(
+            query="domanda streaming",
+            results=sample,
+            model="qwen3.5:9b",
+            stream_output=True,
+            think_mode="off",
+        )
+
+    captured = capsys.readouterr()
+    combined_out = captured.out + captured.err
+    assert "Prima parte" in combined_out or "Prima parte" in str(answer)
+    assert "seconda parte" in combined_out or "seconda parte" in str(answer)
+
+
+def test_synthesize_answer_timeout_handling():
+    sample = [(1, _make_result(1, 0.9, "Fonte Timeout"))]
+    seen_timeouts: list[float | None] = []
+
+    def fake_urlopen_timeout(req, timeout=None):
+        seen_timeouts.append(timeout)
+        raise TimeoutError("simulated Ollama timeout")
+
+    with patch("urllib.request.urlopen", side_effect=fake_urlopen_timeout):
+        try:
+            ssn.synthesize_answer_ollama(
+                query="domanda timeout",
+                results=sample,
+                model="qwen3.5:9b",
+                timeout=12.5,
+                stream_output=False,
+                think_mode="off",
+            )
+            raise AssertionError("Attesa RuntimeError in caso di TimeoutError su urlopen")
+        except RuntimeError as exc:
+            assert "12.5" in str(exc) or "Timeout" in str(exc)
+
+    assert seen_timeouts == [12.5]
